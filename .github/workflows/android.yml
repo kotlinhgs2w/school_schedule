@@ -37,18 +37,24 @@ jobs:
           cp firebase/google-services.json android/app/google-services.json
           python3 - <<'PY'
           from pathlib import Path
-          settings = Path("android/settings.gradle")
-          text = settings.read_text()
-          marker = 'plugins {'
-          if marker not in text:
-              raise SystemExit("Gradle plugins block not found in settings.gradle")
-          text = text.replace(marker, marker + '\n    id "com.google.gms.google-services" version "4.4.2" apply false', 1)
-          settings.write_text(text)
-          app = Path("android/app/build.gradle")
-          text = app.read_text()
-          if 'id "com.google.gms.google-services"' not in text:
-              text = text.replace('plugins {', 'plugins {\n    id "com.google.gms.google-services"', 1)
-          app.write_text(text)
+          settings = next((p for p in [Path("android/settings.gradle"), Path("android/settings.gradle.kts")] if p.exists()), None)
+          app = next((p for p in [Path("android/app/build.gradle"), Path("android/app/build.gradle.kts")] if p.exists()), None)
+          if settings is None or app is None:
+              raise SystemExit("Generated Android Gradle files were not found")
+          settings_text = settings.read_text()
+          app_text = app.read_text()
+          if settings.suffix == ".kts":
+              settings_line = '    id("com.google.gms.google-services") version "4.4.2" apply false'
+              app_line = '    id("com.google.gms.google-services")'
+          else:
+              settings_line = '    id "com.google.gms.google-services" version "4.4.2" apply false'
+              app_line = '    id "com.google.gms.google-services"'
+          if "com.google.gms.google-services" not in settings_text:
+              settings_text = settings_text.replace("plugins {", "plugins {\\n" + settings_line, 1)
+          if "com.google.gms.google-services" not in app_text:
+              app_text = app_text.replace("plugins {", "plugins {\\n" + app_line, 1)
+          settings.write_text(settings_text)
+          app.write_text(app_text)
           PY
 
       - name: Resolve dependencies
