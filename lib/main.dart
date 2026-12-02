@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:ui';
+
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/material.dart';
 
@@ -21,6 +24,13 @@ class Lesson {
 
   String subject;
   String room;
+
+  Map<String, dynamic> toJson() => {'subject': subject, 'room': room};
+
+  factory Lesson.fromJson(Map<String, dynamic> json) => Lesson(
+        subject: json['subject'] as String? ?? '',
+        room: json['room'] as String? ?? '',
+      );
 }
 
 class SchoolScheduleApp extends StatelessWidget {
@@ -93,9 +103,93 @@ class _TimetablePageState extends State<TimetablePage> {
 
   String _selectedClass = '8А';
   int _selectedDay = 0;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSchedules();
+  }
+
+  Future<void> _loadSchedules() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('school_schedules_v1');
+    if (saved != null) {
+      try {
+        final decoded = jsonDecode(saved) as Map<String, dynamic>;
+        _schedules
+          ..clear()
+          ..addAll(decoded.map((className, days) {
+            final dayMap = days as Map<String, dynamic>;
+            return MapEntry(
+              className,
+              {
+                for (var day = 0; day < 7; day++)
+                  day: ((dayMap['$day'] as List<dynamic>?) ?? [])
+                      .map((item) => Lesson.fromJson(
+                          Map<String, dynamic>.from(item as Map)))
+                      .toList(),
+              },
+            );
+          }));
+        if (_schedules.isEmpty) _restoreDefaults();
+        if (!_schedules.containsKey(_selectedClass)) {
+          _selectedClass = _schedules.keys.first;
+        }
+      } catch (_) {
+        _restoreDefaults();
+      }
+    }
+    if (mounted) setState(() => _isLoading = false);
+  }
+
+  void _restoreDefaults() {
+    _schedules.addAll({
+      '8А': {
+        for (var day = 0; day < 7; day++)
+          day: day == 0
+              ? [Lesson(subject: 'Русский'), Lesson(subject: 'География'),
+                  Lesson(subject: 'Ров'), Lesson(subject: 'Литература'),
+                  Lesson(subject: 'ОБЗР')]
+              : <Lesson>[],
+      },
+      '8Б': {
+        for (var day = 0; day < 7; day++)
+          day: day == 0
+              ? [Lesson(subject: 'Русский'), Lesson(subject: 'ОБЗР'),
+                  Lesson(subject: 'География'), Lesson(subject: 'Ров')]
+              : <Lesson>[],
+      },
+      '8В': {
+        for (var day = 0; day < 7; day++)
+          day: day == 0
+              ? [Lesson(subject: 'География'), Lesson(subject: 'Ров'),
+                  Lesson(subject: 'Физкультура'), Lesson(subject: 'ОБЗР')]
+              : <Lesson>[],
+      },
+    });
+  }
+
+  Future<void> _saveSchedules() async {
+    final prefs = await SharedPreferences.getInstance();
+    final data = {
+      for (final entry in _schedules.entries)
+        entry.key: {
+          for (var day = 0; day < 7; day++)
+            '$day': (entry.value[day] ?? <Lesson>[])
+                .map((lesson) => lesson.toJson()).toList(),
+        },
+    };
+    await prefs.setString('school_schedules_v1', jsonEncode(data));
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
     final lessons = _schedules[_selectedClass]?[_selectedDay] ?? <Lesson>[];
     return Scaffold(
       body: Stack(
@@ -296,12 +390,50 @@ class _TimetablePageState extends State<TimetablePage> {
         'Воскресенье',
       ][day];
 
-  void _openAdmin() {
+  Future<void> _openAdmin() async {
+    final controller = TextEditingController();
+    final allowed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Вход в админку'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          obscureText: true,
+          onSubmitted: (_) => Navigator.pop(dialogContext, controller.text == 'school'),
+          decoration: const InputDecoration(
+            labelText: 'Кодовое слово',
+            hintText: 'Введите слово',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text == 'school'),
+            child: const Text('Продолжить'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || allowed != true) {
+      if (mounted && allowed == false) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Неверное кодовое слово')),
+        );
+      }
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => AdminPage(
           schedules: _schedules,
-          onChanged: () => setState(() {}),
+          onChanged: () {
+            setState(() {});
+            _saveSchedules();
+          },
         ),
       ),
     );
@@ -664,7 +796,7 @@ class _AdminPageState extends State<AdminPage> {
               const SizedBox(height: 18),
               const _GlassPanel(
                 child: Text(
-                  'Демонстрационный режим: изменения пока хранятся только в памяти этого приложения. Для публикации общего расписания всем ученикам подключим базу данных и защищённый вход администратора.',
+                  'Изменения сохраняются на этом устройстве. Для общей синхронизации расписания между всеми телефонами требуется подключить облачную базу Supabase. Кодовое слово school — общий простой код, а не надёжная защита.',
                   style: TextStyle(color: Color(0xFFCFD0E3), height: 1.45),
                 ),
               ),
