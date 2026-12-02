@@ -1,0 +1,28 @@
+{
+  "project_info": {
+    "project_number": "271595156916",
+    "project_id": "school-schedule-8",
+    "storage_bucket": "school-schedule-8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:271595156916:android:91166065a911aca7586ee1",
+        "android_client_info": {
+          "package_name": "ru.school.school_schedule"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyAz08jnFoT6HeiTfBYYye4QEV0M3117qTc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
