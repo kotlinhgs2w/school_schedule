@@ -1,11 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:flutter/material.dart';
 
-void main() {
+const _supabaseUrl = 'https://kydmfashslkdbbrufakk.supabase.co';
+const _supabaseAnonKey = 'sb_publishable_KOQ6UNPv6Jq77xi5tFAzsQ_CH9emp5g';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(url: _supabaseUrl, anonKey: _supabaseAnonKey);
   runApp(const SchoolScheduleApp());
 }
 
@@ -104,11 +111,18 @@ class _TimetablePageState extends State<TimetablePage> {
   String _selectedClass = '8А';
   int _selectedDay = 0;
   bool _isLoading = true;
+  Timer? _cloudRefreshTimer;
 
   @override
   void initState() {
     super.initState();
     _loadSchedules();
+  }
+
+  @override
+  void dispose() {
+    _cloudRefreshTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadSchedules() async {
@@ -140,7 +154,58 @@ class _TimetablePageState extends State<TimetablePage> {
         _restoreDefaults();
       }
     }
-    if (mounted) setState(() => _isLoading = false);
+    await _refreshFromCloud(showErrors: false);
+    if (mounted) {
+      setState(() => _isLoading = false);
+      _cloudRefreshTimer = Timer.periodic(
+        const Duration(seconds: 30),
+        (_) => _refreshFromCloud(showErrors: false),
+      );
+    }
+  }
+
+  Future<void> _refreshFromCloud({required bool showErrors}) async {
+    try {
+      if (!mounted || (ModalRoute.of(context)?.isCurrent == false)) return;
+      final row = await Supabase.instance.client
+          .from('schedule_state')
+          .select('data')
+          .eq('id', 1)
+          .maybeSingle();
+      final raw = row?['data'];
+      if (raw is Map && raw.isNotEmpty && mounted) {
+        final decoded = Map<String, dynamic>.from(raw);
+        final updated = <String, Map<int, List<Lesson>>>{};
+        for (final entry in decoded.entries) {
+          final dayMap = Map<String, dynamic>.from(entry.value as Map);
+          updated[entry.key] = {
+            for (var day = 0; day < 7; day++)
+              day: ((dayMap['$day'] as List<dynamic>?) ?? [])
+                  .map((item) => Lesson.fromJson(
+                      Map<String, dynamic>.from(item as Map)))
+                  .toList(),
+          };
+        }
+        if (updated.isNotEmpty) {
+          setState(() {
+            _schedules
+              ..clear()
+              ..addAll(updated);
+            if (!_schedules.containsKey(_selectedClass)) {
+              _selectedClass = _schedules.keys.first;
+            }
+          });
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('school_schedules_v1', jsonEncode(decoded));
+        }
+      }
+    } catch (error) {
+      if (showErrors && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось обновить расписание: $error')),
+        );
+      }
+    }
   }
 
   void _restoreDefaults() {
@@ -181,6 +246,20 @@ class _TimetablePageState extends State<TimetablePage> {
         },
     };
     await prefs.setString('school_schedules_v1', jsonEncode(data));
+    try {
+      await Supabase.instance.client.functions.invoke(
+        'save-schedule',
+        body: {'admin_code': 'school', 'data': data},
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Сохранено только на этом телефоне: $error'),
+          ),
+        );
+      }
+    }
   }
 
   @override
