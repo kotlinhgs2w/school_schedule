@@ -55,8 +55,40 @@ class TimetablePage extends StatefulWidget {
 
 class _TimetablePageState extends State<TimetablePage> {
   final Map<String, Map<int, List<Lesson>>> _schedules = {
-    for (final name in ['8А', '8Б', '8В'])
-      name: {for (var day = 0; day < 7; day++) day: <Lesson>[]},
+    '8А': {
+      for (var day = 0; day < 7; day++)
+        day: day == 0
+            ? [
+                Lesson(subject: 'Русский'),
+                Lesson(subject: 'География'),
+                Lesson(subject: 'Ров'),
+                Lesson(subject: 'Литература'),
+                Lesson(subject: 'ОБЗР'),
+              ]
+            : <Lesson>[],
+    },
+    '8Б': {
+      for (var day = 0; day < 7; day++)
+        day: day == 0
+            ? [
+                Lesson(subject: 'Русский'),
+                Lesson(subject: 'ОБЗР'),
+                Lesson(subject: 'География'),
+                Lesson(subject: 'Ров'),
+              ]
+            : <Lesson>[],
+    },
+    '8В': {
+      for (var day = 0; day < 7; day++)
+        day: day == 0
+            ? [
+                Lesson(subject: 'География'),
+                Lesson(subject: 'Ров'),
+                Lesson(subject: 'Физкультура'),
+                Lesson(subject: 'ОБЗР'),
+              ]
+            : <Lesson>[],
+    },
   };
 
   String _selectedClass = '8А';
