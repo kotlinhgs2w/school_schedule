@@ -3,16 +3,17 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'package:flutter/material.dart';
 
-const _supabaseUrl = 'https://kydmfashslkdbbrufakk.supabase.co';
-const _supabaseAnonKey = 'sb_publishable_KOQ6UNPv6Jq77xi5tFAzsQ_CH9emp5g';
+const _adminUid = 'mEDrbVl2fPbdDT7gC9uVOtIF7nV2';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Supabase.initialize(url: _supabaseUrl, anonKey: _supabaseAnonKey);
+  await Firebase.initializeApp();
   runApp(const SchoolScheduleApp());
 }
 
@@ -167,12 +168,11 @@ class _TimetablePageState extends State<TimetablePage> {
   Future<void> _refreshFromCloud({required bool showErrors}) async {
     try {
       if (!mounted || (ModalRoute.of(context)?.isCurrent == false)) return;
-      final row = await Supabase.instance.client
-          .from('schedule_state')
-          .select('data')
-          .eq('id', 1)
-          .maybeSingle();
-      final raw = row?['data'];
+      final snapshot = await FirebaseFirestore.instance
+          .collection('schedule_state')
+          .doc('main')
+          .get();
+      final raw = snapshot.data()?['data'];
       if (raw is Map && raw.isNotEmpty && mounted) {
         final decoded = Map<String, dynamic>.from(raw);
         final updated = <String, Map<int, List<Lesson>>>{};
@@ -247,10 +247,16 @@ class _TimetablePageState extends State<TimetablePage> {
     };
     await prefs.setString('school_schedules_v1', jsonEncode(data));
     try {
-      await Supabase.instance.client.functions.invoke(
-        'save-schedule',
-        body: {'admin_code': 'school', 'data': data},
-      );
+      if (FirebaseAuth.instance.currentUser?.uid != _adminUid) {
+        throw StateError('Войдите в аккаунт администратора для облачного сохранения');
+      }
+      await FirebaseFirestore.instance
+          .collection('schedule_state')
+          .doc('main')
+          .set({
+        'data': data,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -470,52 +476,84 @@ class _TimetablePageState extends State<TimetablePage> {
       ][day];
 
   Future<void> _openAdmin() async {
-    final controller = TextEditingController();
-    final allowed = await showDialog<bool>(
+    final emailController = TextEditingController();
+    final passwordController = TextEditingController();
+    final credentials = await showDialog<Map<String, String>>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Вход в админку'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          onSubmitted: (_) => Navigator.pop(dialogContext, controller.text == 'school'),
-          decoration: const InputDecoration(
-            labelText: 'Кодовое слово',
-            hintText: 'Введите слово',
-          ),
+        title: const Text('Вход администратора'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: emailController,
+              autofocus: true,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(labelText: 'Электронная почта'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: passwordController,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Пароль'),
+              onSubmitted: (_) => Navigator.pop(dialogContext, {
+                'email': emailController.text.trim(),
+                'password': passwordController.text,
+              }),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text == 'school'),
-            child: const Text('Продолжить'),
+            onPressed: () => Navigator.pop(dialogContext, {
+              'email': emailController.text.trim(),
+              'password': passwordController.text,
+            }),
+            child: const Text('Войти'),
           ),
         ],
       ),
     );
-    if (!mounted || allowed != true) {
-      if (mounted && allowed == false) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Неверное кодовое слово')),
-        );
+    emailController.dispose();
+    passwordController.dispose();
+    if (!mounted || credentials == null) return;
+
+    try {
+      final result = await FirebaseAuth.instance.signInWithEmailAndPassword(
+        email: credentials['email']!,
+        password: credentials['password']!,
+      );
+      if (result.user?.uid != _adminUid) {
+        await FirebaseAuth.instance.signOut();
+        throw StateError('У этой учётной записи нет прав администратора');
       }
-      return;
-    }
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => AdminPage(
-          schedules: _schedules,
-          onChanged: () {
-            setState(() {});
-            _saveSchedules();
-          },
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => AdminPage(
+            schedules: _schedules,
+            onChanged: () {
+              setState(() {});
+              _saveSchedules();
+            },
+          ),
         ),
-      ),
-    );
+      );
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось войти: ${error.message ?? error.code}')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Доступ запрещён: $error')),
+      );
+    }
   }
 }
 
@@ -875,7 +913,7 @@ class _AdminPageState extends State<AdminPage> {
               const SizedBox(height: 18),
               const _GlassPanel(
                 child: Text(
-                  'Изменения сохраняются на этом устройстве. Для общей синхронизации расписания между всеми телефонами требуется подключить облачную базу Supabase. Кодовое слово school — общий простой код, а не надёжная защита.',
+                  'Изменения сохраняются локально и синхронизируются через Firebase Firestore. Для облачного сохранения требуется вход в аккаунт администратора.',
                   style: TextStyle(color: Color(0xFFCFD0E3), height: 1.45),
                 ),
               ),
